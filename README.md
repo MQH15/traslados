@@ -4,38 +4,63 @@ Agente conversacional para que el equipo consulte, en lenguaje natural, las conv
 que el asistente virtual **AINA** tuvo con clientes y la información relacionada
 (citas, promesas de pago, NPS y base de gestión de clientes).
 
-- **Backend:** Python 3.11+ con FastAPI, arquitectura hexagonal.
+- **Backend:** Python 3.10+ con FastAPI, arquitectura hexagonal (puertos y adaptadores).
 - **IA:** modelo desplegado en Azure AI Foundry, con *tool calling* (el modelo decide qué consulta hacer).
 - **Datos:** biblioteca de SharePoint (Microsoft Graph). También puede leer la carpeta local `data/` o MongoDB.
-- **Frontend:** React + Vite. Sin login.
+- **Chat:** un solo archivo `index.html` (HTML + JavaScript). Sin login.
 
-## Arquitectura
+## Estructura del proyecto
 
 ```
-backend/app
-├── domain/                     Entidades y reglas de negocio puras (Chat, Customer, NPS...)
-├── application/
-│   ├── ports/                  Interfaces (puertos)
-│   │   ├── inbound.py          Lo que la app ofrece: preguntar al agente, ver resumen
-│   │   ├── repository.py       Acceso a datos (ConversationDataRepository, RawDocumentReader)
-│   │   ├── llm.py              Modelo de lenguaje (LLMPort)
-│   │   └── sessions.py         Memoria de las conversaciones con el equipo
-│   └── use_cases/
-│       ├── queries.py          Consultas de negocio sobre las colecciones
-│       ├── tools.py            Herramientas que el modelo puede invocar
-│       ├── agent.py            Bucle del agente (pregunta → herramientas → respuesta)
-│       └── dashboard.py        Resumen para el panel lateral
-├── infrastructure/             Adaptadores de salida
-│   ├── data_sources/           SharePoint (Graph), carpeta local, MongoDB, mapeo + caché
-│   ├── llm/aifoundry.py        Azure AI Foundry (API v1 compatible con OpenAI)
-│   └── memory/                 Sesiones en memoria
-├── api/routes.py               Adaptador de entrada HTTP (FastAPI)
-├── bootstrap.py                Une puertos y adaptadores según la configuración
-└── config.py                   Variables de entorno
+traslados/
+├── index.html                      Chat (se abre con doble clic o en http://localhost:8000)
+├── requirements.txt / requirements-dev.txt
+├── .env.example                    Plantilla de configuración (copiar como .env)
+├── data/                           Copia local de las colecciones (no se sube a git)
+├── tests/
+└── src/
+    ├── domain/                     NÚCLEO: entidades y reglas de negocio puras
+    │   ├── models.py               Chat, Message, Customer, Appointment, PaymentPromise, NpsResponse
+    │   └── nps.py                  Cálculo del índice NPS
+    ├── application/                NÚCLEO: casos de uso y contratos
+    │   ├── ports/
+    │   │   ├── inbound/            Puertos de entrada (lo que la app ofrece)
+    │   │   │   └── use_cases.py    AskAgentUseCase, DashboardUseCase
+    │   │   └── outbound/           Puertos de salida (lo que la app necesita)
+    │   │       ├── repository.py   ConversationDataRepository, RawDocumentReader
+    │   │       ├── llm.py          LLMPort
+    │   │       └── session_store.py SessionStore
+    │   └── services/               Implementan los puertos de entrada
+    │       ├── agent_service.py    Bucle del agente: pregunta → herramientas → respuesta
+    │       ├── agent_tools.py      Herramientas que el modelo puede invocar
+    │       ├── query_service.py    Consultas de negocio sobre las colecciones
+    │       └── dashboard_service.py Indicadores del panel
+    ├── adapters/
+    │   ├── inbound/http/routes.py  Adaptador de entrada: API REST (FastAPI)
+    │   └── outbound/               Adaptadores de salida (implementan los puertos de salida)
+    │       ├── persistence/        SharePoint (Graph), carpeta local, MongoDB, mapeo y caché
+    │       ├── llm/aifoundry_llm.py Azure AI Foundry
+    │       └── session/            Historial de sesiones en memoria
+    ├── config.py                   Lectura de variables de entorno
+    ├── bootstrap.py                Raíz de composición: conecta puertos con adaptadores
+    └── main.py                     Crea la aplicación FastAPI
 ```
 
-El dominio y los casos de uso no conocen SharePoint, Mongo ni Azure: para cambiar de fuente
-o de modelo solo se agrega un adaptador y se registra en `bootstrap.py`.
+### Reglas de dependencia
+
+```
+adapters/inbound  ──►  application/ports/inbound  ◄──  application/services  ──►  application/ports/outbound  ◄──  adapters/outbound
+                                                              │
+                                                              ▼
+                                                           domain
+```
+
+- `domain` no importa nada del proyecto ni de frameworks.
+- `application` solo importa `domain` y sus propios puertos. No conoce FastAPI, OpenAI, httpx, SharePoint ni Mongo.
+- Los adaptadores implementan un puerto (heredan de la clase abstracta) y solo se instancian en `bootstrap.py`.
+- El adaptador HTTP solo ve los puertos de entrada (`AskAgentUseCase`, `DashboardUseCase`), no los servicios concretos.
+- Para cambiar de fuente de datos o de modelo se crea un adaptador nuevo y se registra en `bootstrap.py`;
+  el núcleo no cambia. `tests/test_agent.py` verifica estas reglas automáticamente.
 
 ### Herramientas del agente
 
@@ -72,57 +97,63 @@ En la biblioteca de documentos, la misma estructura que la carpeta `data/`
 2. **Permisos de API** → Microsoft Graph → *Permisos de aplicación* → `Sites.Read.All`
    (o `Sites.Selected` y dar acceso solo a ese sitio) → **Conceder consentimiento de administrador**.
 3. **Certificados y secretos** → nuevo secreto de cliente.
-4. Copia *Id. de directorio (inquilino)*, *Id. de aplicación (cliente)* y el secreto en `backend/.env`.
+4. Copia *Id. de directorio (inquilino)*, *Id. de aplicación (cliente)* y el secreto en `.env`.
 
 `SHAREPOINT_HOSTNAME` y `SHAREPOINT_SITE_PATH` salen de la URL del sitio:
 `https://empresa.sharepoint.com/sites/Cobranzas` → `empresa.sharepoint.com` y `sites/Cobranzas`.
 
-## Instalar y ejecutar (Windows, sin Docker)
+## Instalación
 
-Requisitos: **Python 3.10+** y **Node.js 20+** (solo para compilar el frontend).
+Todos los comandos se ejecutan en PowerShell desde la raíz del proyecto (`D:\traslados`).
 
-1. Doble clic en **`instalar.bat`** (o `powershell -ExecutionPolicy Bypass -File .\instalar.ps1`).
-   Crea el entorno virtual, instala dependencias, compila el frontend y crea `backend\.env`.
-2. Completa `backend\.env` con `AIFOUNDRY_ENDPOINT`, `AIFOUNDRY_API_KEY` y `AIFOUNDRY_MODEL`
-   (y las variables de SharePoint si usas `DATA_SOURCE=sharepoint`).
-3. Doble clic en **`iniciar.bat`**. El agente queda en http://localhost:8000 y el script muestra
-   la dirección `http://<IP-del-equipo>:8000` que puede usar tu equipo en la red interna.
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements-dev.txt
+copy .env.example .env
+```
 
-Un solo proceso sirve la API y el frontend. Para cambiar el puerto: `.\iniciar.ps1 -Port 9000`.
-Si tus compañeros no pueden entrar, abre el puerto en el Firewall de Windows (como administrador):
+Luego completa `.env` con `AIFOUNDRY_ENDPOINT`, `AIFOUNDRY_API_KEY` y `AIFOUNDRY_MODEL`
+(y las variables de SharePoint si usas `DATA_SOURCE=sharepoint`).
+
+## Ejecución
+
+```powershell
+.venv\Scripts\activate
+uvicorn src.main:create_app --factory --host 0.0.0.0 --port 8000
+```
+
+Deja esa ventana abierta y abre el chat de cualquiera de estas dos formas:
+
+- Doble clic en **`index.html`** (se conecta a `http://localhost:8000`).
+- En el navegador, http://localhost:8000. Tu equipo entra con `http://<IP-de-tu-equipo>:8000`
+  (la IP la ves con `ipconfig`).
+
+Si alguien abre `index.html` desde **otro** equipo, debe cambiar la línea
+`const API_URL = "http://localhost:8000";` al inicio del `<script>` por la IP del equipo donde corre el backend.
+
+Durante el desarrollo puedes agregar `--reload` para que se reinicie al guardar cambios.
+
+Si tus compañeros no pueden entrar, abre el puerto en el Firewall de Windows (PowerShell como administrador):
 
 ```powershell
 New-NetFirewallRule -DisplayName "Buscador" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
 ```
 
-### Dejarlo corriendo siempre (opcional)
-
-Para que arranque solo al encender el servidor, crea una tarea en el **Programador de tareas**
-de Windows: desencadenador "Al iniciar el sistema", acción `iniciar.bat`, y marca
-"Ejecutar tanto si el usuario inició sesión como si no".
-
-### Modo desarrollo
+## Pruebas
 
 ```powershell
-# Terminal 1
-cd backend; .\.venv\Scripts\activate
-uvicorn app.main:create_app --factory --reload --port 8000
-# Terminal 2
-cd frontend; npm run dev        # http://localhost:5173 con recarga en caliente
-```
-
-### Pruebas
-
-```powershell
-cd backend; .\.venv\Scripts\activate; pytest
+.venv\Scripts\activate
+pytest
 ```
 
 Las pruebas usan la carpeta `data/` y un modelo falso, así que no consumen Azure.
 
 ## Notas
 
+- El HTML no guarda claves: la API key de Foundry y las credenciales de SharePoint solo viven en `.env`.
 - Los datos se leen de SharePoint y se guardan en caché `CACHE_TTL_SECONDS` (10 min por defecto).
   El botón **Actualizar** del panel fuerza la recarga.
 - Con `MASK_PII=true` el agente no recibe DNI ni teléfonos completos.
 - Las fechas `created_at`/`updated_at` vienen en UTC y se muestran en hora de Lima (`TIMEZONE`).
-- No hay login: publícalo solo en la red interna o detrás de un proxy con acceso restringido.
+- No hay login: publícalo solo en la red interna.
