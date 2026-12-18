@@ -1,13 +1,23 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
+from src.application.ports.outbound.repository import LOAD_DATE_FIELD
 from src.domain.models import (
     Appointment, Chat, Customer, FinancialAccount, Message, NpsResponse, PaymentPromise,
 )
 from src.adapters.outbound.persistence.mappers import (
     DateParser, as_list, status_code, to_float, to_int, unwrap_extended_json,
 )
+
+
+def _load_date(raw: dict[str, Any]) -> date | None:
+    value = raw.get(LOAD_DATE_FIELD)
+    try:
+        return date.fromisoformat(str(value)[:10]) if value else None
+    except ValueError:
+        return None
 
 
 class DocumentMapper:
@@ -45,6 +55,7 @@ class DocumentMapper:
             end_type=meta.get("type_end"),
             nps_score=to_int(meta.get("nps_score")),
             agent_version=last_version,
+            load_date=_load_date(d),
         )
 
     def appointment(self, raw: dict[str, Any]) -> Appointment:
@@ -63,6 +74,7 @@ class DocumentMapper:
             advisor_name=advisor.get("name"),
             created_at=self.dates.utc(d.get("created_at")),
             api_status_code=status_code(d.get("response")),
+            load_date=_load_date(d),
         )
 
     def payment(self, raw: dict[str, Any]) -> PaymentPromise:
@@ -96,6 +108,7 @@ class DocumentMapper:
             ],
             created_at=self.dates.utc(d.get("created_at") or d.get("creationDate")),
             api_status_code=status_code(d.get("response")),
+            load_date=_load_date(d),
         )
 
     def nps(self, raw: dict[str, Any]) -> NpsResponse:
@@ -107,6 +120,7 @@ class DocumentMapper:
             score=to_int(d.get("score")),
             campaign_name=d.get("campaign_name") or None,
             created_at=self.dates.utc(d.get("created_at")),
+            load_date=_load_date(d),
         )
 
     def customer(self, raw: dict[str, Any]) -> Customer:
@@ -138,4 +152,5 @@ class DocumentMapper:
             last_chat_id=d.get("chat_id") or None,
             last_chat_node=d.get("chat_last_assistant_node") or None,
             updated_at=self.dates.utc(d.get("updated_at")),
+            load_date=_load_date(d),
         )

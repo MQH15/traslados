@@ -16,9 +16,16 @@ class ConversationDataRepository(ABC):
         """Fuerza la recarga desde la fuente."""
 
 
+LOAD_DATE_FIELD = "_load_date"
+
+
 class RawDocumentReader(ABC):
     """Lee documentos JSON crudos de una colección (carpeta de SharePoint, carpeta local, colección Mongo)."""
 
     @abstractmethod
     def read_collection(self, collection: str) -> list[dict]:
-        ...
+        """Devuelve todos los documentos de todos los días de carga.
+
+        Cada documento trae en LOAD_DATE_FIELD el día de carga ("AAAA-MM-DD") del que proviene.
+        Un mismo documento puede aparecer varias veces (una por día) y se conservan todas.
+        """

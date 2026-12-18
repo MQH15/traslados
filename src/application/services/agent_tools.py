@@ -23,12 +23,12 @@ def _fn(name: str, description: str, properties: dict[str, Any], required: list[
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     _fn("resumen_general", "Indicadores generales: total de chats, estados, nodos finales, promesas de pago, citas, NPS. Úsala para preguntas globales.",
         {"fecha_desde": _DATE, "fecha_hasta": _DATE}),
-    _fn("buscar_clientes", "Busca clientes en la base de gestión (du_customer_proc) por nombre, clasificación de riesgo, producto, segmento, prioridad o días de mora.",
+    _fn("buscar_clientes", "Busca clientes en la base de gestión (du_customer_proc), que tiene un registro por cliente por día. Revisa todos los días y agrupa por cliente. Filtra por nombre, clasificación de riesgo, producto, segmento, prioridad, días de mora o rango de días de carga.",
         {"nombre": {"type": "string"}, "clasificacion": {"type": "string", "description": "Ej: Intencionado, Alto riesgo"},
          "producto": {"type": "string"}, "segmento": {"type": "string"}, "prioridad": {"type": "string", "description": "Ej: P1..P4"},
          "dias_mora_min": {"type": "integer"}, "dias_mora_max": {"type": "integer"},
-         "tiene_chat": {"type": "boolean"}, "limite": {"type": "integer"}}),
-    _fn("ficha_cliente", "Ficha completa de un cliente por CIC o DNI: datos, deudas, chats, citas, promesas de pago y NPS.",
+         "tiene_chat": {"type": "boolean"}, "fecha_desde": _DATE, "fecha_hasta": _DATE, "limite": {"type": "integer"}}),
+    _fn("ficha_cliente", "Ficha completa de un cliente por CIC o DNI: situación más reciente, historial día por día en la base de gestión (clasificación, mora, deudas, declaraciones), chats, citas, promesas de pago y NPS.",
         {"identificador": {"type": "string", "description": "CIC o DNI del cliente"}}, ["identificador"]),
     _fn("listar_chats", "Lista conversaciones con filtros. resultado puede ser promesa_de_pago, cita_con_asesor, acepto_paquete o sin_compromiso.",
         {"fecha_desde": _DATE, "fecha_hasta": _DATE, "estado": {"type": "string"}, "nodo_final": {"type": "string"},
@@ -61,7 +61,8 @@ class ToolExecutor:
             "buscar_clientes": lambda a: q.search_customers(
                 name=a.get("nombre"), classification=a.get("clasificacion"), product=a.get("producto"),
                 segment=a.get("segmento"), priority=a.get("prioridad"), min_overdue_days=a.get("dias_mora_min"),
-                max_overdue_days=a.get("dias_mora_max"), has_chat=a.get("tiene_chat"), limit=a.get("limite") or 50),
+                max_overdue_days=a.get("dias_mora_max"), has_chat=a.get("tiene_chat"), date_from=a.get("fecha_desde"),
+                date_to=a.get("fecha_hasta"), limit=a.get("limite") or 50),
             "ficha_cliente": lambda a: q.get_customer(a["identificador"]),
             "listar_chats": lambda a: q.list_chats(
                 date_from=a.get("fecha_desde"), date_to=a.get("fecha_hasta"), state=a.get("estado"),

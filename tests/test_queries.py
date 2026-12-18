@@ -19,7 +19,8 @@ def test_overview(make_container):
     assert o["monto_total_prometido"] == 212.89
     assert o["citas_agendadas"] == 1
     assert o["nps_promedio"] == 8.0
-    assert o["clientes_en_base"] == 2
+    assert o["clientes_unicos_en_gestion"] == 2
+    assert o["dias_cargados"] == ["2026-12-17"]
 
 
 def test_dates_are_converted_to_local_time(make_container):
@@ -43,6 +44,7 @@ def test_search_messages_ignores_accents(make_container):
 def test_customer_profile_masks_pii(make_container):
     profile = make_container().queries.get_customer("17068457")
     assert profile["cliente"]["nombre"] == "Moises"
+    assert profile["historial_por_dia"][0]["dia"] == "2026-12-17"
     assert profile["cliente"]["dni"].startswith("*****")
     assert profile["promesas_de_pago"][0]["monto"] == 212.89
     assert profile["nps"][0]["puntaje"] == 9

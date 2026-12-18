@@ -68,6 +68,28 @@ class ConversationQueryService:
             "segmento": customer.segment,
         }
 
+    @staticmethod
+    def _customer_for(data: DataSnapshot, cic: str | None, day: date | None) -> Customer | None:
+        """Registro del cliente del mismo día del chat; si no hay, el más reciente."""
+        history = data.customer_history(cic)
+        same_day = [c for c in history if day and c.load_date == day]
+        return (same_day or history or [None])[-1]
+
+    def _history_row(self, c: Customer) -> dict[str, Any]:
+        return {
+            "dia": c.load_date.isoformat() if c.load_date else None,
+            "clasificacion": c.classification,
+            "dias_mora": c.overdue_days,
+            "producto": c.product,
+            "segmento": c.segment,
+            "prioridad": c.priority,
+            "cuadrante_perfil": c.profile_quadrant,
+            "deudas": c.debts,
+            "declaraciones_del_cliente": c.client_statements,
+            "chat_id": c.last_chat_id,
+            "nodo_final_chat": c.last_chat_node,
+        }
+
     def _chat_outcome(self, data: DataSnapshot, chat: Chat) -> list[str]:
         outcome = []
         if any(p.chat_id == chat.chat_id for p in data.payments):
@@ -81,9 +103,10 @@ class ConversationQueryService:
         return outcome
 
     def _chat_summary(self, data: DataSnapshot, chat: Chat) -> dict[str, Any]:
-        customer = data.customer_by_cic(chat.customer_cic)
+        customer = self._customer_for(data, chat.customer_cic, chat.load_date)
         return {
             "chat_id": chat.chat_id,
+            "dia_carga": chat.load_date.isoformat() if chat.load_date else None,
             "cliente": self._customer_brief(customer) or {"cic": chat.customer_cic},
             "inicio": _fmt(chat.created_at),
             "fin": _fmt(chat.updated_at),
@@ -117,7 +140,9 @@ class ConversationQueryService:
             "respuestas_nps": len(scores),
             "nps_promedio": round(sum(scores) / len(scores), 2) if scores else None,
             "indice_nps": nps_rules.nps_index(scores),
-            "clientes_en_base": len(data.customers),
+            "clientes_unicos_en_gestion": len({c.cic for c in data.customers}),
+            "registros_de_gestion": len(data.customers),
+            "dias_cargados": [d.isoformat() for d in data.load_dates],
             "motivos_no_pago_registrados": sum(reasons.values()),
             "datos_cargados_en": _fmt(data.loaded_at),
         }
@@ -132,10 +157,18 @@ class ConversationQueryService:
         min_overdue_days: int | None = None,
         max_overdue_days: int | None = None,
         has_chat: bool | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        result = []
+        """Busca en todos los registros diarios y agrupa por cliente."""
+        d_from, d_to = _parse_day(date_from), _parse_day(date_to)
+        matches: dict[str, list[Customer]] = {}
         for c in self._data.customers:
+            if d_from and (not c.load_date or c.load_date < d_from):
+                continue
+            if d_to and (not c.load_date or c.load_date > d_to):
+                continue
             if name and _norm(name) not in _norm(c.name):
                 continue
             if classification and _norm(classification) not in _norm(c.classification):
@@ -152,39 +185,47 @@ class ConversationQueryService:
                 continue
             if has_chat is not None and bool(c.last_chat_id) != has_chat:
                 continue
-            brief = self._customer_brief(c) | {"prioridad": c.priority, "ultimo_chat_id": c.last_chat_id}
-            result.append(brief)
-        return {"total": len(result), "clientes": result[:limit]}
+            matches.setdefault(c.cic, []).append(c)
+        result = []
+        for cic, records in matches.items():
+            records.sort(key=lambda r: r.load_date or date.min)
+            last = records[-1]
+            result.append(self._customer_brief(last) | {
+                "prioridad": last.priority,
+                "dias_que_cumple_el_filtro": [r.load_date.isoformat() for r in records if r.load_date],
+                "dias_en_gestion_total": len(self._data.customer_history(cic)),
+                "chats": sorted({r.last_chat_id for r in records if r.last_chat_id}),
+            })
+        return {"total_clientes": len(result), "total_registros": sum(len(r) for r in matches.values()),
+                "clientes": result[:limit]}
 
     def get_customer(self, identifier: str) -> dict[str, Any]:
         data = self._data
         ident = identifier.strip()
-        customer = next((c for c in data.customers if ident in (c.cic, c.dni)), None)
-        cic = customer.cic if customer else ident
+        match = next((c for c in data.customers if ident in (c.cic, c.dni)), None)
+        cic = match.cic if match else ident
+        history = data.customer_history(cic)
         chats = [c for c in data.chats if c.customer_cic == cic]
-        chat_ids = {c.chat_id for c in chats} | ({customer.last_chat_id} if customer and customer.last_chat_id else set())
-        if not customer and not chats:
+        chat_ids = {c.chat_id for c in chats} | {h.last_chat_id for h in history if h.last_chat_id}
+        if not history and not chats:
             return {"error": f"No se encontró un cliente con CIC o DNI {identifier}"}
-        info: dict[str, Any] = {}
-        if customer:
+        info: dict[str, Any] = {"cic": cic}
+        if history:
+            last = history[-1]
             info = {
-                "cic": customer.cic,
-                "nombre": customer.name,
-                "dni": _mask(customer.dni) if self._mask_pii else customer.dni,
-                "telefono": _mask(customer.phone) if self._mask_pii else customer.phone,
-                "segmento": customer.segment,
-                "clasificacion": customer.classification,
-                "dias_mora": customer.overdue_days,
-                "producto": customer.product,
-                "tipo_cliente": customer.customer_type,
-                "cuadrante_perfil": customer.profile_quadrant,
-                "prioridad": customer.priority,
-                "deudas": customer.debts,
-                "declaraciones_del_cliente": customer.client_statements,
-                "actualizado": _fmt(customer.updated_at),
+                "cic": last.cic,
+                "nombre": last.name,
+                "dni": _mask(last.dni) if self._mask_pii else last.dni,
+                "telefono": _mask(last.phone) if self._mask_pii else last.phone,
+                "tipo_cliente": last.customer_type,
+                "primer_dia_en_gestion": history[0].load_date.isoformat() if history[0].load_date else None,
+                "ultimo_dia_en_gestion": last.load_date.isoformat() if last.load_date else None,
+                "dias_en_gestion": len(history),
+                "situacion_mas_reciente": self._history_row(last),
             }
         return {
-            "cliente": info or {"cic": cic},
+            "cliente": info,
+            "historial_por_dia": [self._history_row(h) for h in history],
             "chats": [self._chat_summary(data, c) for c in chats],
             "citas": [self._appointment_dict(a) for a in data.appointments if a.customer_cic == cic or a.chat_id in chat_ids],
             "promesas_de_pago": [self._payment_dict(p) for p in data.payments if p.chat_id in chat_ids],
@@ -269,7 +310,7 @@ class ConversationQueryService:
         rows = []
         for chat in data.chats:
             if chat.non_payment_reasons and _in_range(chat.created_at, date_from, date_to):
-                customer = data.customer_by_cic(chat.customer_cic)
+                customer = self._customer_for(data, chat.customer_cic, chat.load_date)
                 rows.append({
                     "chat_id": chat.chat_id,
                     "cliente": customer.name if customer else chat.customer_cic,

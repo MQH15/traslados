@@ -33,6 +33,7 @@ class CachedDocumentRepository(ConversationDataRepository):
         self._lock = threading.Lock()
 
     def _map_all(self, name: str, fn):
+        # Se conservan todos los documentos de todos los días (un cliente puede aparecer en varios días).
         items = []
         for raw in self._reader.read_collection(self._collections[name]):
             try:

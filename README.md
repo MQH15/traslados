@@ -16,7 +16,7 @@ traslados/
 ├── index.html                      Chat (se abre con doble clic o en http://localhost:8000)
 ├── requirements.txt / requirements-dev.txt
 ├── .env.example                    Plantilla de configuración (copiar como .env)
-├── data/                           Copia local de las colecciones (no se sube a git)
+├── data/                           Copia local de las colecciones, una carpeta por día (no se sube a git)
 ├── tests/
 └── src/
     ├── domain/                     NÚCLEO: entidades y reglas de negocio puras
@@ -77,19 +77,31 @@ adapters/inbound  ──►  application/ports/inbound  ◄──  application/s
 | `listar_promesas_pago` | Promesas de pago con montos y cuotas |
 | `estadisticas_nps` | Promedio, índice NPS y distribución |
 
-## Estructura esperada en SharePoint
+## Estructura de los datos
 
-En la biblioteca de documentos, la misma estructura que la carpeta `data/`
-(un archivo JSON por documento; también acepta un JSON con un arreglo o JSON Lines por archivo):
+La carpeta `data/` y la biblioteca de SharePoint usan la misma estructura: una carpeta por día
+de carga y, dentro, una carpeta por colección (un archivo JSON por documento; también acepta
+un JSON con un arreglo o JSON Lines):
 
 ```
-<SHAREPOINT_ROOT_FOLDER>/
-├── chats/
-├── appointments/
-├── payments/
-├── nps/
-└── du_customer_proc/
+data/                               (o <SHAREPOINT_ROOT_FOLDER>/ en SharePoint)
+├── 2026-12-17/
+│   ├── appointments/
+│   ├── chats/
+│   ├── du_customer_proc/
+│   ├── nps/
+│   └── payments/
+└── 2026-12-18/
+    └── ...
 ```
+
+- Solo se leen carpetas con nombre `AAAA-MM-DD`; cualquier otra carpeta se ignora.
+- Se leen **todos** los días y se conservan todos los registros. Cada documento queda marcado con
+  su día de carga.
+- Un cliente puede aparecer en varios días de `du_customer_proc`: el agente ve su historial completo
+  (cómo cambiaron su mora, clasificación, deudas y declaraciones) y la ficha muestra la situación
+  más reciente junto con el detalle día por día. Las búsquedas de clientes revisan todos los días
+  y agrupan por cliente.
 
 ### Permisos en Microsoft Entra ID
 
@@ -107,8 +119,8 @@ En la biblioteca de documentos, la misma estructura que la carpeta `data/`
 Todos los comandos se ejecutan en PowerShell desde la raíz del proyecto (`D:\traslados`).
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\activate
+python -m venv venv
+venv\Scripts\activate
 pip install -r requirements-dev.txt
 copy .env.example .env
 ```
@@ -118,32 +130,60 @@ Luego completa `.env` con `AIFOUNDRY_ENDPOINT`, `AIFOUNDRY_API_KEY` y `AIFOUNDRY
 
 ## Ejecución
 
+El chat (`index.html`) no trabaja solo: necesita que el backend esté corriendo en algún equipo,
+porque ahí viven la API key de Foundry y el acceso a SharePoint. Para levantarlo:
+
 ```powershell
-.venv\Scripts\activate
+venv\Scripts\activate
 uvicorn src.main:create_app --factory --host 0.0.0.0 --port 8000
 ```
 
-Deja esa ventana abierta y abre el chat de cualquiera de estas dos formas:
-
-- Doble clic en **`index.html`** (se conecta a `http://localhost:8000`).
-- En el navegador, http://localhost:8000. Tu equipo entra con `http://<IP-de-tu-equipo>:8000`
-  (la IP la ves con `ipconfig`).
-
-Si alguien abre `index.html` desde **otro** equipo, debe cambiar la línea
-`const API_URL = "http://localhost:8000";` al inicio del `<script>` por la IP del equipo donde corre el backend.
-
+Deja esa ventana abierta y abre el chat con doble clic en `index.html` o en http://localhost:8000.
 Durante el desarrollo puedes agregar `--reload` para que se reinicie al guardar cambios.
 
-Si tus compañeros no pueden entrar, abre el puerto en el Firewall de Windows (PowerShell como administrador):
+## Uso por el equipo
 
-```powershell
-New-NetFirewallRule -DisplayName "Buscador" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
-```
+Hay dos formas. La recomendada es la primera.
+
+### Opción A: un servidor compartido (recomendada)
+
+Una sola persona (o una PC/VM que siempre esté encendida) levanta el backend y el resto
+**no instala nada**: solo abre el navegador.
+
+1. En el equipo servidor, sigue *Instalación* y *Ejecución*.
+2. Averigua su IP con `ipconfig` (por ejemplo `10.20.30.40`).
+3. Abre el puerto en el Firewall de Windows (PowerShell como administrador):
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Buscador" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
+   ```
+4. Comparte el enlace `http://10.20.30.40:8000` con el equipo.
+
+Para no tener que ejecutar `uvicorn` a mano cada vez, crea una tarea en el **Programador de tareas**
+de Windows en ese equipo: desencadenador *Al iniciar el sistema*, programa `D:\traslados\venv\Scripts\python.exe`,
+argumentos `-m uvicorn src.main:create_app --factory --host 0.0.0.0 --port 8000`, iniciar en `D:\traslados`,
+y marca *Ejecutar tanto si el usuario inició sesión como si no*.
+
+Si más adelante quieren que funcione fuera de la red interna, el mismo comando sirve para publicarlo
+en Azure App Service (comando de inicio: `uvicorn src.main:create_app --factory --host 0.0.0.0 --port 8000`),
+con las variables de `.env` cargadas como *configuración de la aplicación*.
+
+### Opción B: cada persona lo ejecuta en su PC
+
+Cada miembro del equipo:
+
+1. Clona el repositorio (`git clone <url>`) y entra a la carpeta.
+2. Sigue *Instalación*: crea su propio `venv` y su propio `.env` con las claves
+   (el `.env` no se sube a git; compártelo por un canal seguro, no por correo ni chat abierto).
+3. Ejecuta `uvicorn` y abre `index.html`.
+
+Con `DATA_SOURCE=sharepoint` todos ven los mismos datos. Con `DATA_SOURCE=local` cada uno necesita
+su propia copia de `data/`.
 
 ## Pruebas
 
 ```powershell
-.venv\Scripts\activate
+venv\Scripts\activate
 pytest
 ```
 

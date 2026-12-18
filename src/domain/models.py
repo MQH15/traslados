@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 
@@ -28,6 +28,7 @@ class Chat:
     end_type: str | None
     nps_score: int | None
     agent_version: str | None = None
+    load_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Appointment:
     advisor_name: str | None
     created_at: datetime | None
     api_status_code: int | None
+    load_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,7 @@ class PaymentPromise:
     installments: list[dict[str, Any]]
     created_at: datetime | None
     api_status_code: int | None
+    load_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,7 @@ class NpsResponse:
     score: int | None
     campaign_name: str | None
     created_at: datetime | None
+    load_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,7 @@ class Customer:
     last_chat_id: str | None
     last_chat_node: str | None
     updated_at: datetime | None
+    load_date: date | None = None  # día de la base de gestión al que pertenece este registro
 
 
 @dataclass
@@ -113,10 +118,23 @@ class DataSnapshot:
     customers: list[Customer] = field(default_factory=list)
     loaded_at: datetime | None = None
 
-    def customer_by_cic(self, cic: str | None) -> Customer | None:
+    def customer_history(self, cic: str | None) -> list[Customer]:
+        """Todos los registros de un cliente en la base de gestión, del día más antiguo al más reciente."""
         if not cic:
-            return None
-        return next((c for c in self.customers if c.cic == cic), None)
+            return []
+        return sorted((c for c in self.customers if c.cic == cic), key=lambda c: (c.load_date or date.min))
+
+    def customer_by_cic(self, cic: str | None) -> Customer | None:
+        """Registro más reciente del cliente."""
+        history = self.customer_history(cic)
+        return history[-1] if history else None
 
     def chat_by_id(self, chat_id: str) -> Chat | None:
-        return next((c for c in self.chats if c.chat_id == chat_id), None)
+        matches = [c for c in self.chats if c.chat_id == chat_id]
+        return matches[-1] if matches else None
+
+    @property
+    def load_dates(self) -> list[date]:
+        days = {e.load_date for group in (self.chats, self.appointments, self.payments, self.nps, self.customers)
+                for e in group if e.load_date}
+        return sorted(days)
